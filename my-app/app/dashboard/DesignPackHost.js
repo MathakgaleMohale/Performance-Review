@@ -17,7 +17,9 @@ import { checkPassword } from './projectConfig'
 
 const BUCKET = 'design-packs'
 const GEN_SRC = '/design-pack-generator.html'
-const FOLDER = { drawing: 'drawings', photo: 'photos', library: 'library' }
+const FOLDER = { drawing: 'drawings', photo: 'photos', library: 'library', schedule: 'schedules' }
+// manually uploaded BOQ / wire schedule PDFs kept in a pack's data
+const schedUploads = st => [st?.sched?.boq?.upload, st?.sched?.cable?.upload].filter(Boolean)
 const isSetupError = e => /relation|does not exist|schema cache|bucket not found/i.test(e?.message || '')
 const setupText = 'Saving design packs needs one setup step: run supabase/design_packs.sql once in the Supabase SQL Editor.'
 const safeName = n => String(n || 'file').replace(/[^a-zA-Z0-9.\-_]/g, '_').slice(0, 120)
@@ -120,6 +122,7 @@ export default function DesignPackHost({ project = null, prefill = null, initial
       const setPath = o => { if (o && o.key && paths[o.key]) o.storagePath = paths[o.key] }
       state.drawings?.forEach(setPath); state.photos?.forEach(setPath)
       Object.values(state.libs || {}).forEach(l => l.selected?.forEach(setPath))
+      schedUploads(state).forEach(setPath)
       const { data: saved, error: upErr } = await supabase.from('design_packs').update({ ...meta, data: state }).eq('id', row.id).select().single()
       if (upErr) throw upErr
       post({ type: 'sos-design-pack:stored', paths, print })
@@ -137,7 +140,7 @@ export default function DesignPackHost({ project = null, prefill = null, initial
 
   async function cleanupStorage(id, state) {
     try {
-      const used = new Set([...(state.drawings || []), ...(state.photos || []), ...Object.values(state.libs || {}).flatMap(l => l.selected || [])].map(o => o.storagePath).filter(Boolean))
+      const used = new Set([...(state.drawings || []), ...(state.photos || []), ...Object.values(state.libs || {}).flatMap(l => l.selected || []), ...schedUploads(state)].map(o => o.storagePath).filter(Boolean))
       const gone = []
       for (const folder of Object.values(FOLDER)) {
         const { data } = await supabase.storage.from(BUCKET).list(`${id}/${folder}`, { limit: 1000 })
@@ -197,7 +200,7 @@ export default function DesignPackHost({ project = null, prefill = null, initial
       const { data: row, error } = await supabase.from('design_packs').select('*').eq('id', id).single()
       if (error) throw error
       const st = row.data || {}
-      const wanted = [...(st.drawings || []), ...(st.photos || []), ...Object.values(st.libs || {}).flatMap(l => (l.selected || []).filter(x => x.manual))].filter(o => o.key && o.storagePath)
+      const wanted = [...(st.drawings || []), ...(st.photos || []), ...Object.values(st.libs || {}).flatMap(l => (l.selected || []).filter(x => x.manual)), ...schedUploads(st)].filter(o => o.key && o.storagePath)
       const files = {}
       let done = 0
       await Promise.all(wanted.map(async o => {

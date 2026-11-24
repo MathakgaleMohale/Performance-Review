@@ -242,6 +242,15 @@
   .sched-info .chk { color: #6E5A00; font-weight: 600; }
   .sched-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 14px 6px; border-top: 1px solid var(--hairline); font-size: 11px; color: var(--light-grey); }
   .sched-off { padding: 14px; font-size: 12px; color: var(--grey); line-height: 1.6; }
+  .sched-upload { margin-top: 8px; border: 1.5px dashed var(--hairline); border-radius: 8px; padding: 10px 12px; font-size: 12px; color: var(--grey); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: #fafbfc; transition: border-color .15s, background .15s; }
+  .sched-upload.drag { border-color: var(--blue); background: #eef5fd; }
+  .sched-upload.has-file { border-style: solid; background: #fff; }
+  .sched-upload .su-ico { width: 30px; height: 30px; border-radius: 6px; background: #E1EFF6; color: var(--blue); display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; flex: 0 0 30px; }
+  .sched-upload .su-name { flex: 1 1 0; min-width: 0; color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sched-upload .su-name small { display: block; font-weight: 400; color: var(--grey); font-size: 11px; }
+  .sched-upload .su-err { color: #B0400D; }
+  .sched-upload .su-actions { display: flex; gap: 6px; }
+  .sched-upload input[type=file] { display: none; }
   @media (max-width: 700px) { .sched-row { grid-template-columns: 1fr; gap: 8px; } .sched-kind { padding-top: 0; } }
 
   .compile-bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; border-top: 1.5px solid var(--hairline); padding-top: 22px; }
@@ -410,22 +419,22 @@
     </section>
 
     <section id="schedSection">
-      <div class="section-label"><span>Engineering schedules</span><span class="hint" id="schedHint">BOQ and wire schedule from the portal tools</span></div>
+      <div class="section-label"><span>Engineering schedules</span><span class="hint" id="schedHint">From the portal tools, or upload your own PDF</span></div>
       <div class="card sched-card" id="schedCard">
         <div class="sched-off" id="schedOff">Loading the BOQs and cable schedules from the portal…</div>
         <div id="schedRows" style="display:none">
           <div class="sched-row">
             <div class="sched-kind"><span class="dot" style="background:#5b3fa8"></span>Bill of Quantities</div>
-            <div><span class="lbl">Source</span><select id="schedBoqSel"></select><div class="sched-info" id="schedBoqInfo"></div></div>
+            <div><span class="lbl">Source</span><select id="schedBoqSel"></select><div class="sched-info" id="schedBoqInfo"></div><div class="sched-upload" id="schedBoqUpload" style="display:none"></div></div>
             <div><span class="lbl">Section title (lettered automatically)</span><input id="schedBoqHeading" value="Bill of Quantities"></div>
           </div>
           <div class="sched-row">
             <div class="sched-kind"><span class="dot" style="background:#B88A00"></span>Wire schedule</div>
-            <div><span class="lbl">Source</span><select id="schedCabSel"></select><div class="sched-info" id="schedCabInfo"></div></div>
+            <div><span class="lbl">Source</span><select id="schedCabSel"></select><div class="sched-info" id="schedCabInfo"></div><div class="sched-upload" id="schedCabUpload" style="display:none"></div></div>
             <div><span class="lbl">Section title (lettered automatically)</span><input id="schedCabHeading" value="Wire Schedule"></div>
           </div>
           <div class="sched-foot">
-            <span id="schedNote">Added after the drawings, each with a divider page and contents entry. The BOQ shows quantities only (no prices).</span>
+            <span id="schedNote">Added after the drawings, each with a divider page and contents entry. The BOQ shows quantities only (no prices). An uploaded PDF goes in as it is.</span>
             <button class="link-btn small" id="schedRefresh" type="button">↻ Refresh list</button>
           </div>
         </div>
@@ -539,26 +548,42 @@
   // ---- engineering schedules (sent by the portal page hosting this generator) ----
   const sched = {
     sources: [], hosted: false, received: false,
-    boq: { id: "", heading: "Bill of Quantities" },
-    cable: { id: "", heading: "Wire Schedule" },
+    boq: { id: "", heading: "Bill of Quantities", upload: null },
+    cable: { id: "", heading: "Wire Schedule", upload: null },
   };
+  const UPLOAD_ID = "__upload__"; // Source option: attach your own PDF instead of a portal BOQ / cable schedule
   const schedEls = {
     off: document.getElementById("schedOff"), rows: document.getElementById("schedRows"), hint: document.getElementById("schedHint"),
     boqSel: document.getElementById("schedBoqSel"), boqInfo: document.getElementById("schedBoqInfo"), boqHeading: document.getElementById("schedBoqHeading"),
     cabSel: document.getElementById("schedCabSel"), cabInfo: document.getElementById("schedCabInfo"), cabHeading: document.getElementById("schedCabHeading"),
     note: document.getElementById("schedNote"), refresh: document.getElementById("schedRefresh"),
+    boqUpload: document.getElementById("schedBoqUpload"), cabUpload: document.getElementById("schedCabUpload"),
   };
   function selectedSource(kind) {
     const id = kind === "boq" ? sched.boq.id : sched.cable.id;
     return id ? sched.sources.find(x => x.id === id && x.kind === kind) || null : null;
   }
-  function canCompile() { return drawings.length > 0 || !!selectedSource("boq") || !!selectedSource("cable"); }
+  // the manually attached PDF for a schedule, only when "Upload a file" is the chosen source and the PDF has loaded
+  function schedUpload(kind) {
+    const sl = kind === "boq" ? sched.boq : sched.cable;
+    return sl.id === UPLOAD_ID && sl.upload && sl.upload.state === "ready" && sl.upload.bytes ? sl.upload : null;
+  }
+  const schedIncluded = kind => !!(selectedSource(kind) || schedUpload(kind));
+  function canCompile() { return drawings.length > 0 || schedIncluded("boq") || schedIncluded("cable"); }
   function fillSelect(sel, kind, current) {
     const list = sched.sources.filter(x => x.kind === kind);
     sel.innerHTML = "";
     const none = document.createElement("option");
-    none.value = ""; none.textContent = list.length ? "— Not included —" : (kind === "boq" ? "No BOQs found" : "No cable schedules found");
+    none.value = ""; none.textContent = "— Not included —";
     sel.appendChild(none);
+    const up = document.createElement("option");
+    up.value = UPLOAD_ID; up.textContent = "📎 Upload a file (PDF)…";
+    sel.appendChild(up);
+    if (!list.length && sched.received) {
+      const empty = document.createElement("option");
+      empty.disabled = true; empty.textContent = kind === "boq" ? "No BOQs found in the portal" : "No cable schedules found in the portal";
+      sel.appendChild(empty);
+    }
     const groups = [...new Set(list.map(x => x.group))];
     groups.forEach(g => {
       const og = document.createElement("optgroup");
@@ -570,18 +595,14 @@
       });
       sel.appendChild(og);
     });
-    sel.value = list.some(x => x.id === current) ? current : "";
-    sel.disabled = !list.length;
+    sel.value = current === UPLOAD_ID || list.some(x => x.id === current) ? current : "";
+    sel.disabled = false;
   }
   function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
   function renderSchedules() {
-    if (!sched.hosted) {
-      schedEls.off.style.display = "block"; schedEls.rows.style.display = "none";
-      schedEls.off.innerHTML = "Open the Design Pack Generator from the Sosimple portal (Engineering Tools, or inside a project) to add a BOQ and a wire schedule from the BOQ and Cable Sizing tools.";
-      return;
-    }
-    if (!sched.received) { schedEls.off.style.display = "block"; schedEls.rows.style.display = "none"; return; }
+    if (sched.hosted && !sched.received) { schedEls.off.style.display = "block"; schedEls.rows.style.display = "none"; return; }
     schedEls.off.style.display = "none"; schedEls.rows.style.display = "block";
+    if (!sched.hosted) schedEls.note.textContent = "Open the generator from the Sosimple portal to pick a BOQ or cable schedule from the tools. Here you can upload your own PDF; it is added after the drawings with a divider page and contents entry.";
     fillSelect(schedEls.boqSel, "boq", sched.boq.id);
     fillSelect(schedEls.cabSel, "cable", sched.cable.id);
     sched.boq.id = schedEls.boqSel.value; sched.cable.id = schedEls.cabSel.value;
@@ -593,9 +614,64 @@
         (k.fail ? ` · <span class="fail">${k.fail} FAIL</span>` : "") + (k.check ? ` · <span class="chk">${k.check} to check</span>` : "") +
         (!k.fail && !k.check && (k.ok) ? " · all OK" : "");
     } else schedEls.cabInfo.textContent = "";
-    const n = (b ? 1 : 0) + (c ? 1 : 0);
-    schedEls.hint.textContent = n ? `${n} schedule${n === 1 ? "" : "s"} included` : "BOQ and wire schedule from the portal tools";
+    renderUploadBox("boq"); renderUploadBox("cable");
+    const n = (schedIncluded("boq") ? 1 : 0) + (schedIncluded("cable") ? 1 : 0);
+    schedEls.hint.textContent = n ? `${n} schedule${n === 1 ? "" : "s"} included` : "From the portal tools, or upload your own PDF";
   }
+
+  // ---- manual upload (PDF) for the BOQ / wire schedule ----
+  function renderUploadBox(kind) {
+    const sl = kind === "boq" ? sched.boq : sched.cable;
+    const box = kind === "boq" ? schedEls.boqUpload : schedEls.cabUpload;
+    const info = kind === "boq" ? schedEls.boqInfo : schedEls.cabInfo;
+    if (sl.id !== UPLOAD_ID) { box.style.display = "none"; info.style.display = ""; return; }
+    box.style.display = "flex";
+    info.textContent = ""; info.style.display = "none";
+    const u = sl.upload;
+    const what = kind === "boq" ? "Bill of Quantities" : "wire schedule";
+    box.classList.toggle("has-file", !!(u && u.state === "ready"));
+    if (!u) {
+      box.innerHTML = `<span class="su-ico">PDF</span><span class="su-name" style="font-weight:400;color:var(--grey)">Drop your ${what} PDF here<small>or choose a file. It is added to the pack as it is.</small></span>
+        <span class="su-actions"><button type="button" class="link-btn small su-pick">Choose PDF</button></span><input type="file" accept="application/pdf,.pdf">`;
+    } else if (u.state === "loading") {
+      box.innerHTML = `<span class="su-ico">PDF</span><span class="su-name">${esc(u.name)}<small>Reading the PDF…</small></span>`;
+    } else if (u.state === "error") {
+      box.innerHTML = `<span class="su-ico">PDF</span><span class="su-name">${esc(u.name)}<small class="su-err">Could not read this file. Is it a valid, unlocked PDF?</small></span>
+        <span class="su-actions"><button type="button" class="link-btn small su-pick">Choose another</button><button type="button" class="link-btn small su-remove">Remove</button></span><input type="file" accept="application/pdf,.pdf">`;
+    } else {
+      box.innerHTML = `<span class="su-ico">PDF</span><span class="su-name" title="${escapeAttr(u.name)}">${esc(u.name)}<small>${u.numPages} page${u.numPages === 1 ? "" : "s"}</small></span>
+        <span class="su-actions"><button type="button" class="link-btn small su-pick">Replace</button><button type="button" class="link-btn small su-remove">Remove</button></span><input type="file" accept="application/pdf,.pdf">`;
+    }
+    const input = box.querySelector("input[type=file]");
+    const pick = box.querySelector(".su-pick"), rm = box.querySelector(".su-remove");
+    if (pick) pick.addEventListener("click", () => input.click());
+    if (input) input.addEventListener("change", () => { if (input.files[0]) setSchedUpload(kind, input.files[0]); input.value = ""; });
+    if (rm) rm.addEventListener("click", () => { sl.upload = null; renderSchedules(); render(); markDirty(); });
+  }
+  async function setSchedUpload(kind, file, saved) {
+    const sl = kind === "boq" ? sched.boq : sched.cable;
+    if (!saved && !/\.pdf$/i.test(file.name) && file.type !== "application/pdf") { setStatus(`"${file.name}" is not a PDF. Only PDF files can be attached here.`, "err"); return; }
+    const u = { name: stripExt(file.name), bytes: null, numPages: null, state: "loading", key: saved ? saved.key : null, storagePath: saved ? saved.storagePath : null };
+    if (saved && saved.name) u.name = saved.name;
+    sl.upload = u; sl.id = UPLOAD_ID;
+    renderSchedules();
+    try {
+      u.bytes = new Uint8Array(await file.arrayBuffer());
+      const doc = await PDFDocument.load(u.bytes, { ignoreEncryption: true });
+      u.numPages = doc.getPageCount();
+      u.state = "ready";
+    } catch (err) {
+      u.state = "error";
+      setStatus(`Could not read "${file.name}" — is it a valid PDF?`, "err");
+    }
+    if (sl.upload === u) { renderSchedules(); render(); if (!saved) markDirty(); }
+  }
+  [["boq", "boqUpload"], ["cable", "cabUpload"]].forEach(([kind, el]) => {
+    const box = schedEls[el];
+    ["dragenter", "dragover"].forEach(ev => box.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); box.classList.add("drag"); }));
+    ["dragleave", "drop"].forEach(ev => box.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); box.classList.remove("drag"); }));
+    box.addEventListener("drop", e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) setSchedUpload(kind, f); });
+  });
   function applyPrefill(values) {
     Object.entries(values || {}).forEach(([k, v]) => {
       const inp = document.querySelector(`#projectGrid input[data-key="${k}"]`);
@@ -1264,7 +1340,7 @@
     if (!canCompile()) {
       setStatus("Add at least one drawing (or include a BOQ / wire schedule) to compile the pack.", "");
     } else if (statusLine.dataset.locked !== "1") {
-      const extras = [selectedSource("boq") && "BOQ", selectedSource("cable") && "wire schedule"].filter(Boolean);
+      const extras = [schedIncluded("boq") && "BOQ", schedIncluded("cable") && "wire schedule"].filter(Boolean);
       setStatus(`Ready — ${drawings.length} sheet${drawings.length === 1 ? "" : "s"} in register${extras.length ? ` + ${extras.join(" + ")}` : ""}.`, "");
     }
   }
@@ -1690,6 +1766,19 @@
       // engineering schedules — each its own section after the drawings, before the attachment libraries
       const schedPlans = [];
       const boqSrc = selectedSource("boq"), cabSrc = selectedSource("cable");
+      // a manually uploaded PDF: divider page + the file's own pages, in the same place as the generated schedule
+      const uploadPlan = (kind, def) => {
+        const u = schedUpload(kind);
+        if (!u) return;
+        const input = kind === "boq" ? schedEls.boqHeading : schedEls.cabHeading;
+        const heading = secLabel(nextLetter(), cleanTitle(input.value) || def);
+        const plan = { kind: "upload", heading, u, dividerPage: runningPage };
+        runningPage += 1;
+        tocGroups.push({ label: heading, page: plan.dividerPage, items: [{ label: u.name, page: runningPage }] });
+        runningPage += u.numPages;
+        schedPlans.push(plan);
+      };
+      uploadPlan("boq", "Bill of Quantities");
       if (boqSrc) {
         const s = boqSrc.schedule;
         const layout = paginate(BOQ_SPEC, boqRows(s), BOQ_TOP - BOQ_BOTTOM - 18, BOQ_TOP - BOQ_BOTTOM);
@@ -1714,6 +1803,7 @@
         tocGroups.push(group);
         schedPlans.push(plan);
       }
+      uploadPlan("cable", "Wire Schedule");
 
       // attachment libraries — each appended as its own section at the end of the pack
       const libPlans = [];
@@ -2014,6 +2104,17 @@
         drawSmallLogo(divPage);
         drawDivider(divPage, pdfSafe(plan.heading), PAGE_W, PAGE_H, font, fontItalic, fontBold, BLUE, LINE, sectionItems(plan.dividerPage));
         drawPageNumber(divPage, plan.dividerPage);
+        if (plan.kind === "upload") {
+          setStatus(`Compiling — adding ${plan.heading}: ${plan.u.name}…`, "");
+          try {
+            const srcDoc = await PDFDocument.load(plan.u.bytes, { ignoreEncryption: true });
+            const copied = await finalDoc.copyPages(srcDoc, srcDoc.getPageIndices());
+            copied.forEach(cp => finalDoc.addPage(cp));
+          } catch (err) {
+            throw new Error(`Could not merge "${plan.u.name}" — the file may be corrupted or encrypted.`);
+          }
+          continue;
+        }
         const s = plan.s;
         if (plan.kind === "boq") {
           setStatus("Compiling — adding the Bill of Quantities…", "");
@@ -2281,6 +2382,7 @@
       photos.map(p => [p.id, p.caption, p.state]), drawings.map(d => [d.id, d.section, d.dwgNo, d.title, d.rev, d.rotation]),
       LIBRARIES.map(def => { const st = libState[def.key]; return st ? [st.els.headingInput.value, st.selected.map(x => x.id)] : null; }),
       [sched.boq.id, schedEls.boqHeading.value, sched.cable.id, schedEls.cabHeading.value],
+      [sched.boq.upload && [sched.boq.upload.name, sched.boq.upload.numPages], sched.cable.upload && [sched.cable.upload.name, sched.cable.upload.numPages]],
     ]);
   }
   function markDirty() {
@@ -2329,6 +2431,13 @@
       libs: {},
       sched: { boq: { id: sched.boq.id, heading: schedEls.boqHeading.value }, cable: { id: sched.cable.id, heading: schedEls.cabHeading.value } },
     };
+    // manually uploaded BOQ / wire schedule PDFs (saved only while "Upload a file" is the chosen source)
+    [["boq", sched.boq], ["cable", sched.cable]].forEach(([kind, sl]) => {
+      const u = schedUpload(kind);
+      if (!u) return;
+      pdfFile(u, "schedule", `${u.name || kind}.pdf`, u.bytes);
+      state.sched[kind].upload = { key: u.key, name: u.name, numPages: u.numPages, storagePath: u.storagePath || null };
+    });
     LIBRARIES.forEach(def => {
       const st = libState[def.key];
       if (!st) return;
@@ -2344,7 +2453,7 @@
   }
 
   function markStored(paths) {
-    const all = [...drawings, ...photos, ...LIBRARIES.flatMap(def => (libState[def.key] ? libState[def.key].selected : []))];
+    const all = [...drawings, ...photos, ...LIBRARIES.flatMap(def => (libState[def.key] ? libState[def.key].selected : [])), sched.boq.upload, sched.cable.upload].filter(Boolean);
     all.forEach(o => { if (o.key && paths[o.key]) o.storagePath = paths[o.key]; });
   }
 
@@ -2413,11 +2522,20 @@
         sched.boq.id = (S.sched.boq && S.sched.boq.id) || ""; sched.cable.id = (S.sched.cable && S.sched.cable.id) || "";
         schedEls.boqHeading.value = sched.boq.heading = (S.sched.boq && S.sched.boq.heading) || sched.boq.heading;
         schedEls.cabHeading.value = sched.cable.heading = (S.sched.cable && S.sched.cable.heading) || sched.cable.heading;
+        sched.boq.upload = null; sched.cable.upload = null;
+        [["boq", S.sched.boq], ["cable", S.sched.cable]].forEach(([kind, saved]) => {
+          const up = saved && saved.upload;
+          if (!up || !up.key) return;
+          const blob = fileMap[up.key];
+          if (!blob) { (kind === "boq" ? sched.boq : sched.cable).id = ""; return; }
+          pending.push(setSchedUpload(kind, new File([blob], `${up.name || kind}.pdf`, { type: "application/pdf" }), up));
+        });
         renderSchedules();
       }
       await Promise.all(pending);
       render();
-      const missing = [...(S.drawings || []), ...(S.photos || [])].filter(x => !fileMap[x.key]).length;
+      const savedUploads = S.sched ? [S.sched.boq && S.sched.boq.upload, S.sched.cable && S.sched.cable.upload].filter(x => x && x.key) : [];
+      const missing = [...(S.drawings || []), ...(S.photos || []), ...savedUploads].filter(x => !fileMap[x.key]).length;
       setStatus(missing ? `Opened — ${missing} file${missing === 1 ? "" : "s"} could not be downloaded and were left out.` : "Opened the saved design pack.", missing ? "err" : "ok");
     } finally {
       setTimeout(() => { suppressDirty = false; }, 400);
@@ -2430,7 +2548,7 @@
     { id: "project", label: "Project & sign-off", desc: "Document details, sign-off and revision history", find: ["Project information", "Sign-off", "Document history"] },
     { id: "photos", label: "Site photos", desc: "Optional — photos with titles, 6 per page", find: ["Site photos"] },
     { id: "drawings", label: "Drawings", desc: "PDF sheets in issue order; sections add divider pages", find: ["Drawing register"] },
-    { id: "schedules", label: "BOQ & wire schedule", desc: "From the portal's BOQ and Cable Sizing tools", el: "schedSection" },
+    { id: "schedules", label: "BOQ & wire schedule", desc: "From the portal's BOQ and Cable Sizing tools, or upload a PDF", el: "schedSection" },
     { id: "attach", label: "Attachments", desc: "Datasheets and certificates added at the end", el: "librariesContainer" },
   ];
   const stepBar = document.getElementById("stepBar");
@@ -2472,6 +2590,7 @@
     const b = selectedSource("boq"), c = selectedSource("cable");
     if (b) n += 1 + Math.max(1, Math.ceil(((b.schedule.lineCount || 0) + b.schedule.sections.length) / 32));
     if (c) n += 1 + (c.schedule.ac.length ? Math.ceil(c.schedule.ac.length / 20) : 0) + (c.schedule.dc.length ? Math.ceil(c.schedule.dc.length / 22) : 0);
+    ["boq", "cable"].forEach(k => { const u = schedUpload(k); if (u) n += 1 + u.numPages; });
     LIBRARIES.forEach(def => { const st = libState[def.key]; if (st && st.selected.length) n += 1 + st.selected.reduce((s, x) => s + (x.numPages || 1), 0); });
     return n;
   }
@@ -2479,7 +2598,7 @@
     const sheets = drawings.length;
     const sheetPages = drawings.reduce((s, d) => s + (d.numPages || 0), 0);
     const b = selectedSource("boq"), c = selectedSource("cable");
-    const sched = (b ? 1 : 0) + (c ? 1 : 0);
+    const sched = (schedIncluded("boq") ? 1 : 0) + (schedIncluded("cable") ? 1 : 0);
     const att = libSelectedCount();
     const named = r => !!(r && r.name && r.name.trim() && r.name.trim() !== "—");
     const status = {
@@ -2490,7 +2609,7 @@
       project: status.project ? "Complete" : "Needs name & doc no.",
       photos: photos.length ? `${photos.length} photo${photos.length === 1 ? "" : "s"}` : "Optional",
       drawings: sheets ? `${sheets} sheet${sheets === 1 ? "" : "s"} · ${sheetPages} pg` : "Add drawings",
-      schedules: sched ? [b && "BOQ", c && "Wire schedule"].filter(Boolean).join(" + ") : "Optional",
+      schedules: sched ? [schedIncluded("boq") && "BOQ", schedIncluded("cable") && "Wire schedule"].filter(Boolean).join(" + ") : "Optional",
       attach: att ? `${att} selected` : "Optional",
     };
     STEPS.forEach(st => {
