@@ -11,6 +11,7 @@ import TemplatesTool from './TemplatesTool'
 import DocumentLibrary from './DocumentLibrary'
 import ProjectsTool from './ProjectsTool'
 import DesignPackHost from './DesignPackHost'
+import StockTakeTool from './StockTakeTool'
 
 // Parses semicolon-delimited CSV with quoted multiline fields
 function parseCSV(text) {
@@ -2968,6 +2969,7 @@ export default function DashboardPage() {
                   { id: 'quote', icon: 'ti-calculator', label: 'Quote Tool', desc: 'Build and price a customer quote', accent: T.blue },
                   { id: 'design', icon: 'ti-layout-grid', label: 'Design Pack Generator', desc: 'Generate a site design pack', accent: T.green },
                   { id: 'inventory', icon: 'ti-package', label: 'Equipment Inventory', desc: 'Manage equipment, specs & costs', accent: T.orange },
+                  { id: 'stocktake', icon: 'ti-clipboard-check', label: 'Stock Take', desc: 'Count stock per location, track variances & stock on hand', accent: T.yellow },
                   { id: 'cable', icon: 'ti-plug-connected', label: 'Cable Sizing Calculator', desc: 'Size AC & DC/PV cables to SANS 10142-1', accent: T.yellow },
                   { id: 'boq', icon: 'ti-file-invoice', label: 'BOQ / Costing', desc: 'Build a priced bill of quantities', accent: T.red },
                   { id: 'templates', icon: 'ti-folders', label: 'Engineering Templates', desc: 'Commissioning, testing & O&M templates', accent: T.green },
@@ -3001,7 +3003,7 @@ export default function DashboardPage() {
                   <i className="ti ti-arrow-left" />Back to Engineering Tools
                 </button>
                 <span style={{ fontSize: '16px', fontWeight: 800, color: T.textWhite }}>
-                  {engTool === 'quote' ? 'Quote Tool' : engTool === 'design' ? 'Design Pack Generator' : engTool === 'cable' ? 'Cable Sizing Calculator' : engTool === 'boq' ? 'BOQ / Costing Generator' : engTool === 'templates' ? 'Engineering Templates' : engTool === 'library' ? 'Document Library' : engTool === 'projects' ? 'Projects' : 'Equipment Inventory'}
+                  {engTool === 'quote' ? 'Quote Tool' : engTool === 'design' ? 'Design Pack Generator' : engTool === 'cable' ? 'Cable Sizing Calculator' : engTool === 'boq' ? 'BOQ / Costing Generator' : engTool === 'templates' ? 'Engineering Templates' : engTool === 'library' ? 'Document Library' : engTool === 'projects' ? 'Projects' : engTool === 'stocktake' ? 'Stock Take' : 'Equipment Inventory'}
                 </span>
               </div>
 
@@ -3015,6 +3017,8 @@ export default function DashboardPage() {
                 <ProjectsTool T={T} cardStyle={cardStyle} selectStyle={selectStyle} userName={user?.full_name || user?.email || ''} sites={sites} />
               ) : engTool === 'library' ? (
                 <DocumentLibrary T={T} cardStyle={cardStyle} selectStyle={selectStyle} userName={user?.full_name || user?.email || ''} />
+              ) : engTool === 'stocktake' ? (
+                <StockTakeTool T={T} cardStyle={cardStyle} selectStyle={selectStyle} userName={user?.full_name || user?.email || ''} onEquipmentChanged={() => setEquipmentLoaded(false)} />
               ) : engTool === 'boq' ? (
                 <BoqTool T={T} cardStyle={cardStyle} selectStyle={selectStyle} equipment={equipment} equipmentLoading={eqLoading} />
               ) : engTool === 'inventory' ? (
