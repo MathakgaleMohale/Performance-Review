@@ -859,7 +859,7 @@ function StockTakeEditor({ ui, takeId, locations, userName, onClose, onEquipment
 
       {/* Lines */}
       <div style={{ ...cardStyle, overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '980px' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '1150px' }}>
           <thead><tr>
             <th style={th}>Item</th><th style={th}>Unit</th>
             <th style={{ ...th, textAlign: 'right' }}>Unit cost</th>
@@ -874,7 +874,7 @@ function StockTakeEditor({ ui, takeId, locations, userName, onClose, onEquipment
             {shown.length === 0 && <tr><td colSpan={10} style={{ ...td, textAlign: 'center', color: T.textMuted, padding: '26px' }}>
               {lines.length ? 'No lines match the filters.' : 'No items yet. Click “Add items”.'}
             </td></tr>}
-            {shown.flatMap(l => {
+            {[...shown].sort((a, b) => (CATEGORIES.indexOf(a.category) + 1 || 99) - (CATEGORIES.indexOf(b.category) + 1 || 99) || (a.category || '').localeCompare(b.category || '')).flatMap(l => {
               const c = lineCalc(l)
               const vColor = c.variance == null || c.variance === 0 ? T.textMuted : c.variance < 0 ? T.red : T.blue
               const out = []
@@ -884,13 +884,42 @@ function StockTakeEditor({ ui, takeId, locations, userName, onClose, onEquipment
               }
               out.push(
                 <tr key={l.id}>
-                  <td style={{ ...td, fontWeight: 600 }}>{l.item_name}{!l.equipment_id && <span title="Not linked to an Equipment Inventory item" style={{ marginLeft: '6px', fontSize: '10px', color: T.textMuted }}>(manual)</span>}</td>
+                  <td style={{ ...td, minWidth: '230px' }}>
+                    {readOnly ? (
+                      <span style={{ fontWeight: 600 }}>{l.item_name}</span>
+                    ) : (
+                      <input value={l.item_name || ''} title="Item name (this stock take only)" onChange={e => updateLine(l.id, { item_name: e.target.value })}
+                        onBlur={e => { if (!e.target.value.trim()) updateLine(l.id, { item_name: 'Unnamed item' }) }}
+                        style={{ ...cellInp, textAlign: 'left', fontWeight: 600 }} />
+                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
+                      {readOnly ? (
+                        <span style={{ fontSize: '10px', color: T.textMuted }}>{l.category}</span>
+                      ) : (
+                        <select value={l.category} title="Category" onChange={e => updateLine(l.id, { category: e.target.value })}
+                          style={{ ...selectStyle, padding: '2px 6px', fontSize: '10px', color: T.textSecondary }}>
+                          {[...new Set([...CATEGORIES, l.category])].map(c => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      )}
+                      {!l.equipment_id && <span title="Not linked to an Equipment Inventory item" style={{ fontSize: '10px', color: T.textMuted }}>(manual)</span>}
+                    </div>
+                  </td>
                   <td style={td}>
                     <select value={l.unit || 'No.'} disabled={readOnly} onChange={e => updateLine(l.id, { unit: e.target.value })} style={{ ...selectStyle, padding: '4px 6px' }}>
                       {[...new Set([...UNITS, l.unit || 'No.'])].map(u => <option key={u} value={u}>{u}</option>)}
                     </select>
                   </td>
-                  <td style={numTd}>{c.cost == null ? <span style={{ color: T.textMuted }}>—</span> : money(c.cost, l.currency)}</td>
+                  <td style={readOnly ? numTd : { ...td, minWidth: '150px' }}>
+                    {readOnly ? (c.cost == null ? <span style={{ color: T.textMuted }}>—</span> : money(c.cost, l.currency)) : (
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <select value={l.currency || 'ZAR'} title="Currency" onChange={e => updateLine(l.id, { currency: e.target.value })} style={{ ...selectStyle, padding: '4px 4px', fontSize: '11px' }}>
+                          {Object.keys(CURRENCY_SYMBOLS).map(cu => <option key={cu} value={cu}>{CURRENCY_SYMBOLS[cu]}</option>)}
+                        </select>
+                        <input type="number" step="any" min="0" value={l.unit_cost ?? ''} placeholder="—" title="Unit cost (this stock take only)"
+                          onChange={e => updateLine(l.id, { unit_cost: num(e.target.value) })} style={cellInp} />
+                      </div>
+                    )}
+                  </td>
                   <td style={td}><input type="number" step="any" disabled={readOnly} value={l.expected_qty ?? ''} onChange={e => updateLine(l.id, { expected_qty: num(e.target.value) })} style={cellInp} /></td>
                   <td style={td}><input type="number" step="any" min="0" disabled={readOnly} value={l.counted_qty ?? ''} onChange={e => updateLine(l.id, { counted_qty: num(e.target.value) })}
                     style={{ ...cellInp, borderColor: c.cnt == null && !readOnly ? T.orange : T.border, fontWeight: 700 }} /></td>
@@ -907,7 +936,7 @@ function StockTakeEditor({ ui, takeId, locations, userName, onClose, onEquipment
         </table>
       </div>
       <div style={{ fontSize: '11px', color: T.textMuted, marginTop: '8px' }}>
-        Variance = counted − expected (red = short, blue = over). Values use the unit cost copied from the Equipment Inventory when the item was added. Changes save automatically.
+        Variance = counted − expected (red = short, blue = over). Values use the unit cost copied from the Equipment Inventory when the item was added. Name, category, unit and cost can be edited per line; edits apply to this stock take only. Changes save automatically.
       </div>
 
       {picker && <ItemPicker ui={ui} picker={picker} setPicker={setPicker} existing={lines} onEquipmentChanged={onEquipmentChanged}
