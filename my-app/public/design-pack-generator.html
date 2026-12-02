@@ -1736,7 +1736,7 @@
           const rows = []; let shown = undefined;
           drawings.forEach((d, i) => {
             if (d._secLabel !== shown) { shown = d._secLabel; if (shown) rows.push({ type: "section", label: shown }); }
-            rows.push({ type: "row", cells: [String(i + 1).padStart(2, "0"), d.dwgNo || "—", d.title || "Untitled", d.rev || "—", d.sizeLabel || "—", pageText(i)] });
+            rows.push({ type: "row", cells: [String(i + 1).padStart(2, "0"), d.dwgNo || "", d.title || "Untitled", d.rev || "", d.sizeLabel && d.sizeLabel !== "—" ? d.sizeLabel : "", pageText(i)] });
           });
           return rows;
         };
@@ -1854,22 +1854,31 @@
       const latest = history.length ? history[history.length - 1] : null;
       const preparer = (signoff.designEngineer && signoff.designEngineer.name) || (signoff.company && signoff.company.name) || "Sosimple Energy";
       const coverRows = [
-        ["Document No.", project.docNo || "—", "Revision", project.revision || "—"],
-        ["Location", project.location || "—", "Date issued", project.date ? formatDateLong(project.date) : "—"],
-        ["System size (DC)", project.sizeDc || "—", "System size (AC)", project.sizeAc || "—"],
-        ["Prepared by", preparer, "Status", (latest && latest.info) || "—"],
+        ["Document No.", project.docNo || "", "Revision", project.revision || ""],
+        ["Location", project.location || "", "Date issued", project.date ? formatDateLong(project.date) : ""],
+        ["System size (DC)", project.sizeDc || "", "System size (AC)", project.sizeAc || ""],
+        ["Prepared by", preparer, "Status", (latest && latest.info) || ""],
       ];
       {
-        const rowH = 26, top = MARGIN + 40 + rowH * coverRows.length, colW = CW / 2, labW = colW * 0.36;
+        // Values wrap onto extra lines (row grows) instead of being cut off with "…"
+        const colW = CW / 2, labW = colW * 0.36, valW = colW - labW - 12, VS = 8.5, LH = 11, MIN_H = 26;
+        const wrapped = coverRows.map(r => [1, 3].map(k =>
+          wrapText(pdfSafe(String(r[k])), VS, font, valW).map(l => truncateToWidth(l, font, VS, valW))));
+        const heights = wrapped.map(w => Math.max(MIN_H, Math.max(w[0].length, w[1].length) * LH + 14));
+        const top = MARGIN + 40 + heights.reduce((a, b) => a + b, 0);
         cover.drawText("DOCUMENT DETAILS", { x: CX, y: top + 10, size: 8, font: fontBold, color: BLUE });
+        let y = top;
         coverRows.forEach((r, i) => {
-          const y = top - (i + 1) * rowH;
+          const rowH = heights[i];
+          y -= rowH;
           [0, 1].forEach(c => {
             const x = CX + c * colW;
             cover.drawRectangle({ x, y, width: labW, height: rowH, color: LIGHT_BLUE, borderColor: LINE_GREY, borderWidth: 0.5 });
             cover.drawRectangle({ x: x + labW, y, width: colW - labW, height: rowH, borderColor: LINE_GREY, borderWidth: 0.5 });
-            cover.drawText(r[c * 2], { x: x + 6, y: y + 9.5, size: 8, font: fontBold, color: INK });
-            cover.drawText(truncateToWidth(pdfSafe(r[c * 2 + 1]), font, 8.5, colW - labW - 12), { x: x + labW + 6, y: y + 9.5, size: 8.5, font, color: INK });
+            cover.drawText(r[c * 2], { x: x + 6, y: y + rowH - 16.5, size: 8, font: fontBold, color: INK });
+            wrapped[i][c].forEach((line, li) => {
+              cover.drawText(line, { x: x + labW + 6, y: y + rowH - 16.5 - li * LH, size: VS, font, color: INK });
+            });
           });
         });
       }
@@ -1888,36 +1897,50 @@
       }
       ty -= 44;
 
-      function drawTocLine(label, page, opts) {
-        const { bold, indent = 0, color, size } = opts;
-        const f = bold ? fontBold : font;
-        const lx = MARGIN + indent;
-        const availWidth = PAGE_W - MARGIN - lx;
-        const shownLabel = truncateToWidth(label, f, size, availWidth * 0.55);
-        toc.drawText(shownLabel, { x: lx, y: ty, size, font: f, color });
-        const labelW = f.widthOfTextAtSize(shownLabel, size);
-        const pageStr = String(page);
-        const pageW = font.widthOfTextAtSize(pageStr, size);
-        const lineStart = lx + labelW + 6;
-        const lineEnd = PAGE_W - MARGIN - pageW - 6;
-        if (lineEnd > lineStart) {
-          toc.drawLine({ start: { x: lineStart, y: ty - 2 }, end: { x: lineEnd, y: ty - 2 }, thickness: bold ? 0.9 : 0.6, color: bold ? INK : LINE });
-        }
-        toc.drawText(pageStr, { x: PAGE_W - MARGIN - pageW, y: ty, size, font: bold ? fontBold : font, color: bold ? INK : GREY });
-      }
-
+      // Contents as a table: Description | Page. Section rows bold (no fill), items indented beneath.
       const allGroups = [{ label: "Project Information", page: PROJECT_INFO_PAGE, items: [] }];
       if (sitePhotosPageCount) allGroups.push({ label: photoLabel, page: sitePhotosStartPage, items: [] });
       allGroups.push(...tocGroups);
-      allGroups.forEach((g, gIdx) => {
-        drawTocLine(pdfSafe(g.label), g.page, { bold: true, indent: 0, size: 12, color: BLUE });
-        ty -= 20;
-        g.items.forEach(it => {
-          drawTocLine(pdfSafe(it.label), it.page, { bold: false, indent: 18, size: 10.5, color: GREY });
-          ty -= 16;
+      {
+        const tocRows = [];
+        allGroups.forEach(g => {
+          tocRows.push({ group: true, label: g.label, page: g.page });
+          g.items.forEach(it => tocRows.push({ group: false, label: it.label, page: it.page }));
         });
-        ty -= (gIdx < allGroups.length - 1 ? 14 : 0);
-      });
+        const TX = MARGIN, TW = PAGE_W - MARGIN * 2, pageColW = 70, descW = TW - pageColW;
+        // fit on the single contents page: shrink rows if there are many entries
+        const avail = ty - (MARGIN + 40);
+        let headH = 22, gH = 22, iH = 18, gS = 10.5, iS = 9.5;
+        const need = headH + tocRows.reduce((t, r) => t + (r.group ? gH : iH), 0);
+        if (need > avail) {
+          const k = Math.max(0.6, avail / need);
+          headH *= k; gH *= k; iH *= k; gS = Math.max(7, gS * k); iS = Math.max(6.5, iS * k);
+        }
+        let y = ty;
+        const tableTop = y;
+        // header (same style as the other tables: no fill, bold text, blue rule)
+        toc.drawText("Description", { x: TX + 8, y: y - headH / 2 - 3, size: 9, font: fontBold, color: INK });
+        { const w = fontBold.widthOfTextAtSize("Page", 9); toc.drawText("Page", { x: TX + TW - 8 - w, y: y - headH / 2 - 3, size: 9, font: fontBold, color: INK }); }
+        y -= headH;
+        const rowLines = [];
+        tocRows.forEach(r => {
+          const h = r.group ? gH : iH;
+          const yb = y - h;
+          const f = r.group ? fontBold : font, size = r.group ? gS : iS, indent = r.group ? 10 : 24;
+          const label = truncateToWidth(pdfSafe(r.label), f, size, descW - indent - 8);
+          const ty2 = yb + h / 2 - size * 0.35;
+          toc.drawText(label, { x: TX + indent, y: ty2, size, font: f, color: r.group ? INK : GREY });
+          const ps = String(r.page), pw = f.widthOfTextAtSize(ps, size);
+          toc.drawText(ps, { x: TX + TW - 8 - pw, y: ty2, size, font: f, color: r.group ? INK : GREY });
+          rowLines.push(yb);
+          y = yb;
+        });
+        // grid
+        toc.drawRectangle({ x: TX, y, width: TW, height: tableTop - y, borderColor: LINE_GREY, borderWidth: 0.75 });
+        toc.drawLine({ start: { x: TX + descW, y: tableTop }, end: { x: TX + descW, y }, thickness: 0.6, color: LINE_GREY });
+        rowLines.slice(0, -1).forEach(ly => toc.drawLine({ start: { x: TX, y: ly }, end: { x: TX + TW, y: ly }, thickness: 0.5, color: LINE_GREY }));
+        toc.drawLine({ start: { x: TX, y: tableTop - headH }, end: { x: TX + TW, y: tableTop - headH }, thickness: 1.2, color: BLUE });
+      }
       drawPageNumber(toc, 2);
 
       function sectionTitle(page, text, y) {
@@ -1975,7 +1998,7 @@
           const rowTop = tableTop - (ri + 1) * rowH;
           const textY = rowTop - rowH / 2 - 3;
           page.drawText(truncateToWidth(row.role, fontBold, 9.5, colFracs[0] * width - 12), { x: colX[0] + 6, y: textY, size: 9.5, font: fontBold, color: INK });
-          page.drawText(truncateToWidth(row.name || "—", font, 9.5, colFracs[1] * width - 12), { x: colX[1] + 6, y: textY, size: 9.5, font, color: INK });
+          page.drawText(truncateToWidth(row.name || "", font, 9.5, colFracs[1] * width - 12), { x: colX[1] + 6, y: textY, size: 9.5, font, color: INK });
           if (row.signatureDataUrl) {
             try {
               const base64 = row.signatureDataUrl.split(",")[1];
@@ -1997,7 +2020,7 @@
 
       sectionTitle(info, "Document History", py);
       py -= 18;
-      const histRows = history.map(h => [h.revision || "—", h.info || "—", formatDateShort(h.date)]);
+      const histRows = history.map(h => [h.revision || "", h.info || "", formatDateShort(h.date)]);
       py = drawTable(info, ["Rev", "Revision Information", "Date"], histRows, MARGIN, py, PAGE_W - MARGIN * 2, [0.14, 0.62, 0.24], font, fontBold, INK, GREY, LINE);
 
       drawPageNumber(info, PROJECT_INFO_PAGE);
@@ -2268,7 +2291,7 @@
     rows.forEach(([label, value], i) => {
       const textY = tableTop - i * rowH - rowH / 2 - 3;
       page.drawText(label, { x: x + 6, y: textY, size: 9, font: fontBold, color: INK });
-      page.drawText(truncateToWidth(value || "—", font, 9.5, width - labelW - 12), { x: x + labelW + 6, y: textY, size: 9.5, font, color: INK });
+      page.drawText(truncateToWidth(value || "", font, 9.5, width - labelW - 12), { x: x + labelW + 6, y: textY, size: 9.5, font, color: INK });
     });
     return tableBottom;
   }
@@ -2296,7 +2319,7 @@
     rows.forEach((row, ri) => {
       const textY = tableTop - (ri + 1) * rowH - rowH / 2 - 3;
       row.forEach((cellRaw, i) => {
-        const cell = truncateToWidth(String(cellRaw || "—"), font, 9.5, colFracs[i] * width - 12);
+        const cell = truncateToWidth(String(cellRaw || ""), font, 9.5, colFracs[i] * width - 12);
         page.drawText(cell, { x: colX[i] + 6, y: textY, size: 9.5, font, color: INK });
       });
     });
@@ -2313,7 +2336,7 @@
     return `${MONTH_NAMES[mi]} ${parseInt(d, 10)}, ${y}`;
   }
   function formatDateShort(iso) {
-    if (!iso) return "—";
+    if (!iso) return "";
     const d = new Date(iso + "T00:00:00");
     if (isNaN(d.getTime())) return iso;
     return d.toISOString().slice(0, 10).replace(/-/g, "/");
