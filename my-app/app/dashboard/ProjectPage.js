@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { supabase } from '@/lib/supabase'
+import { uploadReliable, runLimited } from '@/lib/reliableUpload'
 import {
   STAGES, STAGE_META, STAGE_STATUSES, fmtDate, fmtShort, fmtSize, safeName, isOverdue, uiStyles, statusColor,
 } from './projectConfig'
@@ -16,6 +17,7 @@ const DocEditor = dynamic(() => import('./DocEditor'), { ssr: false, loading: ()
 const FILES = 'project-files'
 const IMAGES = 'project-images'
 const MAX_MB = 100
+const PARALLEL_UPLOADS = 3 // files sent at the same time
 const isImage = f => /^image\//.test(f.file_type || '') || /\.(png|jpe?g|gif|webp)$/i.test(f.file_name || '')
 const fileIcon = name => (/\.pdf$/i.test(name) ? ['ti-file-type-pdf', '#D93A3A'] : /\.(xlsx?|csv)$/i.test(name) ? ['ti-file-spreadsheet', '#3F8F2A'] : /\.docx?$/i.test(name) ? ['ti-file-text', '#0B74D7'] : /\.(dwg|dxf)$/i.test(name) ? ['ti-ruler-2', '#505050'] : /\.(png|jpe?g|gif|webp)$/i.test(name) ? ['ti-photo', '#579FE4'] : ['ti-file', '#505050'])
 
@@ -35,6 +37,8 @@ export default function ProjectPage({ project: p, T, cardStyle, selectStyle, use
   const [saveState, setSaveState] = useState('') // '', 'saving', 'saved', 'error'
   const [newTask, setNewTask] = useState('')
   const [uploading, setUploading] = useState('')
+  const [failedUploads, setFailedUploads] = useState([]) // [{ file, stage, error }] – kept so they can be retried
+  const uploadBusy = useRef(false)
   const [picker, setPicker] = useState(null) // { type: 'template_report'|'library_doc', search }
   const [confirmFile, setConfirmFile] = useState(null)
   const [items, setItems] = useState([])          // BOQs & cable schedules (without data)
@@ -175,26 +179,57 @@ export default function ProjectPage({ project: p, T, cardStyle, selectStyle, use
 
   // ── files ──
   const stageFiles = files.filter(f => f.stage === stage)
-  async function uploadFiles(list) {
+  // Full original files; 3 at a time; large files resumable in 6 MB chunks; each retried before it counts as failed.
+  async function uploadFiles(list, forStage = stage) {
     const arr = Array.from(list || [])
     if (!arr.length) return
+    if (uploadBusy.current) { setToast('Please wait for the current upload to finish'); return }
     const big = arr.filter(f => f.size > MAX_MB * 1024 * 1024)
     const ok = arr.filter(f => f.size <= MAX_MB * 1024 * 1024)
     if (big.length) setToast(`${big.map(f => f.name).join(', ')} skipped (over ${MAX_MB} MB)`)
-    let n = 0
-    for (const file of ok) {
-      setUploading(`Uploading ${n + 1} of ${ok.length}…`)
-      const path = `${p.id}/${safeName(stage)}/${Date.now()}-${safeName(file.name)}`
-      const { error: upErr } = await supabase.storage.from(FILES).upload(path, file, { upsert: false, contentType: file.type || undefined })
-      if (upErr) { setToast(`Upload of ${file.name} failed: ${upErr.message}`); continue }
-      const { error: e } = await supabase.from('project_files').insert([{ project_id: p.id, stage, file_path: path, file_name: file.name, file_size: file.size, file_type: file.type || null, uploaded_by: userName || null }])
-      if (e) { await supabase.storage.from(FILES).remove([path]); setToast(`Could not save ${file.name}: ${e.message}`); continue }
-      n++
+    if (!ok.length) return
+    uploadBusy.current = true
+    const total = ok.reduce((t, f) => t + f.size, 0) || 1
+    const sent = new Array(ok.length).fill(0)
+    let done = 0
+    const failed = []
+    const show = () => {
+      const pct = Math.min(99, Math.floor(sent.reduce((t, x) => t + x, 0) / total * 100))
+      setUploading(ok.length > 1 ? `Uploading ${done} of ${ok.length} · ${pct}%` : `Uploading ${pct}%`)
     }
+    show()
+    const stamp = Date.now()
+    await runLimited(ok, PARALLEL_UPLOADS, async (file, i) => {
+      const path = `${p.id}/${safeName(forStage)}/${stamp}-${i}-${safeName(file.name)}`
+      try {
+        await uploadReliable(FILES, path, file, bytes => { sent[i] = bytes; show() })
+        const { error: e } = await supabase.from('project_files').insert([{ project_id: p.id, stage: forStage, file_path: path, file_name: file.name, file_size: file.size, file_type: file.type || null, uploaded_by: userName || null }])
+        if (e) { await supabase.storage.from(FILES).remove([path]); throw e }
+      } catch (e) {
+        failed.push({ file, stage: forStage, error: e?.message || String(e) })
+      }
+      sent[i] = file.size; done++; show()
+    })
+    uploadBusy.current = false
     setUploading('')
-    if (n) { setToast(n > 1 ? `${n} files added` : 'File added'); if (stageStatus(stage) === 'Not started') setStageStatus(stage, 'In progress') }
+    const n = ok.length - failed.length
+    setFailedUploads(failed)
+    if (failed.length) setToast(`${n} of ${ok.length} uploaded · ${failed.length} failed – use “Retry failed”`)
+    else setToast(n > 1 ? `${n} files added` : 'File added')
+    if (n && stageStatus(forStage) === 'Not started') setStageStatus(forStage, 'In progress')
     load()
   }
+  function retryFailed() {
+    const byStage = failedUploads.filter(f => f.stage === stage).map(f => f.file)
+    if (byStage.length) uploadFiles(byStage, stage)
+  }
+  // warn before closing the tab while files are still uploading
+  useEffect(() => {
+    if (!uploading) return
+    const warn = e => { e.preventDefault(); e.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [uploading])
   async function openFile(f, download) {
     const win = download ? null : window.open('', '_blank')
     const { data, error: e } = await supabase.storage.from(FILES).createSignedUrl(f.file_path, 300, download ? { download: f.file_name || true } : undefined)
@@ -520,6 +555,19 @@ export default function ProjectPage({ project: p, T, cardStyle, selectStyle, use
             <button onClick={() => fileRef.current?.click()} disabled={!!uploading} style={{ ...S.iconBtn(T.blue), marginLeft: 'auto' }}><i className="ti ti-upload" />{uploading || 'Upload'}</button>
           ))}
           <input ref={fileRef} type="file" multiple style={{ display: 'none' }} onChange={e => { uploadFiles(e.target.files); e.target.value = '' }} />
+          {failedUploads.some(f => f.stage === stage) && !uploading && (
+            <div style={{ border: `1px solid ${T.red}`, borderRadius: '8px', padding: '8px 10px', marginBottom: '10px', fontSize: '12px', color: T.textPrimary }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <i className="ti ti-alert-triangle" style={{ color: T.red }} />
+                <b style={{ flex: 1 }}>{failedUploads.filter(f => f.stage === stage).length} file(s) did not upload</b>
+                <button onClick={retryFailed} style={S.iconBtn(T.blue)}><i className="ti ti-refresh" />Retry failed</button>
+                <button onClick={() => setFailedUploads(l => l.filter(f => f.stage !== stage))} style={S.iconBtn(T.textMuted)} title="Dismiss"><i className="ti ti-x" /></button>
+              </div>
+              <div style={{ marginTop: '4px', color: T.textMuted, fontSize: '11px', lineHeight: 1.5 }}>
+                {failedUploads.filter(f => f.stage === stage).map(f => `${f.file.name} – ${f.error}`).join(' · ')}
+              </div>
+            </div>
+          )}
           {stageFiles.length === 0 ? (
             <div onClick={() => fileRef.current?.click()} style={{ border: `2px dashed ${T.border}`, borderRadius: '8px', padding: '22px', textAlign: 'center', fontSize: '12px', color: T.textMuted, cursor: 'pointer' }}>
               <i className="ti ti-cloud-upload" style={{ fontSize: '24px', color: T.blue, display: 'block', marginBottom: '4px' }} />
