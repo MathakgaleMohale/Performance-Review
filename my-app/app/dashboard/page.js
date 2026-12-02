@@ -12,6 +12,7 @@ import DocumentLibrary from './DocumentLibrary'
 import ProjectsTool from './ProjectsTool'
 import DesignPackHost from './DesignPackHost'
 import StockTakeTool from './StockTakeTool'
+import DownloadsPage from './DownloadsPage'
 
 // Parses semicolon-delimited CSV with quoted multiline fields
 function parseCSV(text) {
@@ -1908,6 +1909,7 @@ export default function DashboardPage() {
             { id: 'report',      icon: 'ti-file-analytics', label: 'Reports' },
             { id: 'engineering', icon: 'ti-tools',          label: 'Engineering Tools' },
             { id: 'upload',      icon: 'ti-upload',         label: 'Data Upload' },
+            { id: 'downloads',   icon: 'ti-download',       label: 'Downloads' },
           ].map(item => (
             <div
               key={item.id}
@@ -3223,6 +3225,8 @@ export default function DashboardPage() {
             </div>
           )}
 
+          {activePage === 'downloads' && <DownloadsPage T={T} cardStyle={cardStyle} />}
+
           {activePage === 'upload' && (
             <div style={{ maxWidth: '900px' }}>
               <div style={{ fontSize: '20px', fontWeight: 800, color: T.textWhite, marginBottom: '2px' }}>Data Upload</div>
@@ -3679,6 +3683,7 @@ export default function DashboardPage() {
           { id: 'report',      icon: 'ti-file-analytics', label: 'Reports' },
           { id: 'engineering', icon: 'ti-tools',          label: 'Engineering Tools' },
           { id: 'upload',      icon: 'ti-upload',         label: 'Data Upload' },
+          { id: 'downloads',   icon: 'ti-download',       label: 'Downloads' },
         ]
         const onProjects = activePage === 'engineering' && engTool === 'projects'
         const tabs = [
